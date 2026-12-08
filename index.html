@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#11151c">
+<meta name="description" content="נגן אודיו לתמלול מוזיקה בשמיעה: לופ A-B, האטה בלי שינוי גובה, שינוי גובה, אקולייזר ומסננים">
+<title>נגן תמלול</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">🎧 נגן תמלול</div>
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-mode="file" role="tab">קובץ</button>
+    <button class="tab" data-mode="yt" role="tab">YouTube</button>
+  </nav>
+  <button id="helpBtn" class="iconbtn" title="קיצורי מקלדת ועזרה" aria-label="עזרה">?</button>
+</header>
+
+<!-- ============ FILE MODE ============ -->
+<main id="fileMode">
+  <section id="openPane" class="pane open-pane">
+    <label class="bigbtn primary file-label">
+      <input type="file" id="fileInput" accept="audio/*,video/*,.mp3,.wav,.m4a,.aac,.ogg,.oga,.opus,.flac,.webm,.mp4" hidden>
+      📂 פתח קובץ אודיו
+    </label>
+    <p class="muted">אפשר גם לשתף קובץ אודיו לאפליקציה מתוך WhatsApp / מנהל הקבצים (אחרי התקנה), או לגרור קובץ לכאן.</p>
+    <div id="recentWrap" hidden>
+      <h3>קבצים אחרונים</h3>
+      <ul id="recentList" class="list"></ul>
+    </div>
+  </section>
+
+  <section id="player" hidden>
+    <div class="stickytop">
+      <div class="fileline"><span id="fileName" class="filename"></span>
+        <button id="changeFile" class="chip">החלף קובץ</button></div>
+      <div class="wavewrap" dir="ltr">
+        <canvas id="wave" aria-label="צורת גל"></canvas>
+        <canvas id="overview" aria-label="סקירה"></canvas>
+      </div>
+      <div class="timerow" dir="ltr">
+        <span id="curTime" class="bigtime">0:00.000</span>
+        <span class="muted small">/ <span id="durTime">0:00</span></span>
+        <span id="loopCount" class="badge" hidden></span>
+        <span class="zoomgrp">
+          <button class="chip" id="zoomOut" aria-label="הקטן זום">－</button>
+          <button class="chip" id="zoomFit" title="הצג הכל">⤢</button>
+          <button class="chip" id="zoomLoop" title="זום ללופ">[A-B]</button>
+          <button class="chip" id="zoomIn" aria-label="הגדל זום">＋</button>
+        </span>
+      </div>
+    </div>
+
+    <details class="panel" open id="loopPanel">
+      <summary>🔁 לופ A-B</summary>
+      <div class="row" dir="ltr">
+        <button class="bigbtn" id="setA">A ⇤</button>
+        <button class="bigbtn toggle-btn" id="loopToggle" aria-pressed="false">לופ כבוי</button>
+        <button class="bigbtn" id="setB">⇥ B</button>
+      </div>
+      <div class="nudge" dir="ltr">
+        <span class="lbl">A</span>
+        <button class="nb" data-pt="a" data-d="-0.1">−100</button><button class="nb" data-pt="a" data-d="-0.01">−10</button>
+        <input class="tval" id="aVal" inputmode="decimal" aria-label="זמן A">
+        <button class="nb" data-pt="a" data-d="0.01">+10</button><button class="nb" data-pt="a" data-d="0.1">+100</button>
+      </div>
+      <div class="nudge" dir="ltr">
+        <span class="lbl">B</span>
+        <button class="nb" data-pt="b" data-d="-0.1">−100</button><button class="nb" data-pt="b" data-d="-0.01">−10</button>
+        <input class="tval" id="bVal" inputmode="decimal" aria-label="זמן B">
+        <button class="nb" data-pt="b" data-d="0.01">+10</button><button class="nb" data-pt="b" data-d="0.1">+100</button>
+      </div>
+      <p class="muted small">כפתורי הכוונון במילישניות. אפשר גם לגרור את הידיות A/B על צורת הגל.</p>
+      <div class="row wrap">
+        <label>הפסקה לפני חזרה
+          <select id="gapSel"><option value="0">ללא</option><option value="0.5">0.5 ש׳</option><option value="1">1 ש׳</option><option value="2">2 ש׳</option><option value="3">3 ש׳</option></select></label>
+        <label class="toggle"><input type="checkbox" id="clicks"> ספירה (קליקים)</label>
+      </div>
+      <div class="row wrap">
+        <label class="toggle"><input type="checkbox" id="ladderOn"> סולם האטה</label>
+        <label>צעד <select id="ladderStep"><option value="0.05">5%</option><option value="0.1">10%</option><option value="0.02">2%</option></select></label>
+        <label>עד <select id="ladderTarget"><option value="1">100%</option><option value="0.9">90%</option><option value="0.75">75%</option><option value="1.1">110%</option></select></label>
+      </div>
+      <p class="muted small">סולם האטה: כל חזרה של הלופ מאיצה בצעד אחד עד היעד. מתחיל מהמהירות הנוכחית.</p>
+      <div class="row wrap"><button class="chip" id="clearLoop">נקה לופ</button><button class="chip" id="loopFromView">לופ = התצוגה</button></div>
+    </details>
+
+    <details class="panel" open id="speedPanel">
+      <summary>🐢 מהירות <span id="speedSum" class="sumval">100%</span></summary>
+      <div class="row" dir="ltr">
+        <button class="bigbtn" id="speedDown" aria-label="האט">−5%</button>
+        <output id="speedVal" class="bigval">100%</output>
+        <button class="bigbtn" id="speedUp" aria-label="האץ">+5%</button>
+      </div>
+      <input type="range" id="speedRange" min="25" max="200" step="1" value="100" dir="ltr" aria-label="מהירות">
+      <div class="row wrap presets" dir="ltr" id="speedPresets">
+        <button class="chip" data-v="50">50%</button><button class="chip" data-v="60">60%</button><button class="chip" data-v="75">75%</button><button class="chip" data-v="90">90%</button><button class="chip" data-v="100">100%</button>
+      </div>
+    </details>
+
+    <details class="panel" id="pitchPanel">
+      <summary>🎼 גובה צליל <span id="pitchSum" class="sumval">0</span></summary>
+      <div class="row" dir="ltr">
+        <button class="bigbtn" id="semiDown">−1 ♭</button>
+        <output id="semiVal" class="bigval">0</output>
+        <button class="bigbtn" id="semiUp">+1 ♯</button>
+      </div>
+      <label class="slider-label">חצאי טונים <input type="range" id="semiRange" min="-12" max="12" step="1" value="0" dir="ltr"></label>
+      <label class="slider-label">סנטים <output id="centsVal">0</output><input type="range" id="centsRange" min="-100" max="100" step="1" value="0" dir="ltr"></label>
+      <div class="row"><button class="chip" id="pitchReset">אפס גובה</button></div>
+      <p class="muted small">שינוי הגובה בלתי תלוי במהירות. סנטים שימושיים להקלטות שלא מכוונות ל-A=440.</p>
+    </details>
+
+    <details class="panel" id="jumpPanel" open>
+      <summary>⏩ קפיצה וניווט <span id="jumpSum" class="sumval">5 ש׳</span></summary>
+      <div class="frow"><span>אורך קפיצה</span></div>
+      <div class="row wrap" dir="ltr" id="jumpChips">
+        <button class="chip" data-v="0.5">0.5s</button><button class="chip" data-v="1">1s</button><button class="chip" data-v="2">2s</button><button class="chip" data-v="5">5s</button><button class="chip" data-v="10">10s</button>
+        <input id="jumpCustom" class="tval small" inputmode="decimal" placeholder="אחר" aria-label="קפיצה מותאמת (שניות)">
+      </div>
+      <form id="gotoForm" class="goto row"><span>עבור לזמן</span><input id="gotoInput" inputmode="decimal" placeholder="m:ss.ms" dir="ltr" aria-label="קפוץ לזמן"><button class="chip">עבור</button></form>
+    </details>
+
+    <details class="panel" id="eqPanel">
+      <summary>🎚️ אקולייזר ומסננים <span id="eqSum" class="sumval"></span></summary>
+      <div class="frow"><label class="toggle"><input type="checkbox" id="hpOn"> High-pass (חותך בסים)</label><output id="hpVal">80 Hz</output></div>
+      <input type="range" id="hpFreq" min="0" max="1000" value="200" dir="ltr" aria-label="תדר high-pass">
+      <div class="frow"><label class="toggle"><input type="checkbox" id="lpOn"> Low-pass (חותך גבוהים)</label><output id="lpVal">8000 Hz</output></div>
+      <input type="range" id="lpFreq" min="0" max="1000" value="800" dir="ltr" aria-label="תדר low-pass">
+      <hr>
+      <div class="frow"><label class="toggle"><input type="checkbox" id="focusOn"> פוקוס / בידוד תחום</label><output id="focusVal">440 Hz</output></div>
+      <input type="range" id="focusFreq" min="0" max="1000" value="500" dir="ltr" aria-label="תדר מרכז">
+      <label class="slider-label">רוחב (Q) <output id="qVal">2.0</output><input type="range" id="focusQ" min="0.3" max="12" step="0.1" value="2" dir="ltr"></label>
+      <div class="row wrap" id="focusPresets">
+        <button class="chip" data-f="90" data-q="1.2">בס</button>
+        <button class="chip" data-f="250" data-q="1.2">גיטרה נמוכה</button>
+        <button class="chip" data-f="600" data-q="1">אמצע</button>
+        <button class="chip" data-f="1200" data-q="1">מלודיה</button>
+        <button class="chip" data-f="3500" data-q="1.4">גבוהים</button>
+      </div>
+      <hr>
+      <div class="eq" dir="ltr" id="eqBands"></div>
+      <div class="row"><button class="chip" id="eqReset">אפס אקולייזר</button></div>
+      <hr>
+      <div class="frow"><span>ערוצים</span></div>
+      <div class="seg" id="chSeg">
+        <button data-v="stereo" class="on">סטריאו</button><button data-v="mono">מונו</button><button data-v="left">שמאל</button><button data-v="right">ימין</button><button data-v="karaoke">ביטול מרכז</button>
+      </div>
+      <p class="muted small">"ביטול מרכז" מחסיר ערוץ ימין משמאל: מה שבמרכז (בדרך כלל שירה, בס ותוף בס) נחלש. עובד רק בהקלטות סטריאו אמיתיות.</p>
+      <div class="frow"><span>עוצמה / הגברה</span><output id="volVal">100%</output></div>
+      <input type="range" id="vol" min="0" max="400" step="5" value="100" dir="ltr" aria-label="עוצמה">
+    </details>
+
+    <details class="panel" id="specPanel">
+      <summary>📊 ספקטרום וזיהוי תווים</summary>
+      <canvas id="spec" dir="ltr"></canvas>
+      <div class="notes" dir="ltr" id="notesOut">—</div>
+      <p class="muted small">התווים הבולטים בתדרים כרגע (הערכה, אחרי מסננים ושינוי גובה). מתאים במיוחד לקו בס ולמלודיה מבודדת.</p>
+    </details>
+
+    <details class="panel" id="markPanel" open>
+      <summary>📍 סימניות <span id="markSum" class="sumval"></span></summary>
+      <div class="row"><button class="bigbtn" id="addMark">+ סימניה במיקום הנוכחי</button></div>
+      <ul id="markList" class="list"></ul>
+    </details>
+
+    <details class="panel" id="settingsPanel">
+      <summary>⚙️ הגדרות</summary>
+      <label class="toggle"><input type="checkbox" id="follow" checked> גלילה אוטומטית אחרי סמן הניגון</label><br>
+      <label class="toggle"><input type="checkbox" id="mediaRoute"> בקרי אוזניות ומסך נעילה (Android)</label>
+      <p class="muted small">מפעיל ברקע רכיב מדיה שקט כדי ש-Android יציג בקרי ניגון ויעביר לחיצות מהאוזניות.</p>
+      <div class="row wrap"><button class="chip" id="resetFile">אפס הגדרות לקובץ זה</button><button class="chip" id="clearRecent">מחק קבצים אחרונים</button></div>
+    </details>
+    <div class="spacer"></div>
+  </section>
+
+  <div class="transport" id="transport" dir="ltr" hidden>
+    <button class="tbtn" id="toA" aria-label="לתחילת הלופ">⏮</button>
+    <button class="tbtn" id="back" aria-label="אחורה"><span>⟲</span><small id="backLbl">5s</small></button>
+    <button class="tbtn play" id="playBtn" aria-label="נגן/השהה">▶</button>
+    <button class="tbtn" id="fwd" aria-label="קדימה"><span>⟳</span><small id="fwdLbl">5s</small></button>
+    <button class="tbtn" id="loopQuick" aria-label="לופ">🔁</button>
+  </div>
+</main>
+
+<!-- ============ YOUTUBE MODE ============ -->
+<main id="ytMode" hidden>
+  <section class="pane">
+    <div class="notice">⚠️ מצב YouTube מנגן דרך הנגן הרשמי של YouTube. זמינים בו: מהירות (רק הערכים ש-YouTube מאפשר), קפיצות, לופ A-B וסימניות. <b>אקולייזר, שינוי גובה, צורת גל וזיהוי תווים דורשים קובץ מקומי.</b> נדרש חיבור לאינטרנט.</div>
+    <form id="ytForm" class="row"><input id="ytUrl" type="url" inputmode="url" placeholder="הדבק קישור YouTube" dir="ltr" aria-label="קישור YouTube"><button class="bigbtn primary">טען</button></form>
+    <div id="ytErr" class="err" hidden></div>
+    <div class="ytbox"><div id="ytPlayer"></div></div>
+    <div id="ytControls" hidden>
+      <div class="timerow" dir="ltr"><span id="ytCur" class="bigtime">0:00.0</span><span class="muted">/ <span id="ytDur">0:00</span></span><span id="ytLoopCount" class="badge" hidden></span>
+        <form id="ytGotoForm" class="goto"><input id="ytGoto" inputmode="decimal" placeholder="m:ss.ms"><button class="chip">עבור</button></form></div>
+      <div class="ytbar" dir="ltr"><canvas id="ytBar"></canvas></div>
+      <div class="row transport-inline" dir="ltr">
+        <button class="tbtn" id="ytToA">⏮</button>
+        <button class="tbtn" id="ytBack"><span>⟲</span><small class="jl">5s</small></button>
+        <button class="tbtn play" id="ytPlay">▶</button>
+        <button class="tbtn" id="ytFwd"><span>⟳</span><small class="jl">5s</small></button>
+      </div>
+      <details class="panel" open><summary>🔁 לופ A-B</summary>
+        <div class="row" dir="ltr"><button class="bigbtn" id="ytSetA">A ⇤</button><button class="bigbtn toggle-btn" id="ytLoopToggle">לופ כבוי</button><button class="bigbtn" id="ytSetB">⇥ B</button></div>
+        <div class="nudge" dir="ltr"><span class="lbl">A</span><button class="nb" data-yt="a" data-d="-0.1">−100</button><input class="tval" id="ytA"><button class="nb" data-yt="a" data-d="0.1">+100</button></div>
+        <div class="nudge" dir="ltr"><span class="lbl">B</span><button class="nb" data-yt="b" data-d="-0.1">−100</button><input class="tval" id="ytB"><button class="nb" data-yt="b" data-d="0.1">+100</button></div>
+        <label>הפסקה לפני חזרה <select id="ytGap"><option value="0">ללא</option><option value="1">1 ש׳</option><option value="2">2 ש׳</option><option value="3">3 ש׳</option></select></label>
+        <p class="muted small">הלופ ב-YouTube נעשה בבדיקת זמן כל 50ms, כך שהקפיצה חזרה מדויקת בערך לעשירית שנייה ולא למילישנייה.</p>
+      </details>
+      <details class="panel" open><summary>🐢 מהירות <span id="ytSpeedSum" class="sumval">100%</span></summary>
+        <div class="row wrap" dir="ltr" id="ytRates"></div>
+      </details>
+      <details class="panel"><summary>⏩ אורך קפיצה</summary>
+        <div class="row wrap" dir="ltr" id="ytJumpChips"><button class="chip" data-v="1">1s</button><button class="chip" data-v="2">2s</button><button class="chip" data-v="5">5s</button><button class="chip" data-v="10">10s</button></div>
+      </details>
+      <details class="panel" open><summary>📍 סימניות</summary>
+        <div class="row"><button class="bigbtn" id="ytAddMark">+ סימניה</button></div>
+        <ul id="ytMarkList" class="list"></ul>
+      </details>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast" hidden></div>
+<dialog id="helpDlg">
+  <h3>עזרה וקיצורי מקלדת</h3>
+  <ul class="keys" dir="ltr">
+    <li><kbd>Space</kbd> play / pause</li>
+    <li><kbd>←</kbd>/<kbd>→</kbd> jump back / forward &nbsp; <kbd>Shift</kbd>+arrows: 0.1s</li>
+    <li><kbd>A</kbd> / <kbd>B</kbd> set loop start / end &nbsp; <kbd>L</kbd> loop on/off</li>
+    <li><kbd>,</kbd>/<kbd>.</kbd> nudge A −/+10ms &nbsp; <kbd>&lt;</kbd>/<kbd>&gt;</kbd> nudge B</li>
+    <li><kbd>↓</kbd>/<kbd>↑</kbd> or <kbd>-</kbd>/<kbd>=</kbd> speed −/+5% &nbsp; <kbd>0</kbd> speed 100%</li>
+    <li><kbd>[</kbd>/<kbd>]</kbd> pitch −/+ semitone</li>
+    <li><kbd>Home</kbd> go to A &nbsp; <kbd>M</kbd> add marker &nbsp; <kbd>1</kbd>–<kbd>9</kbd> go to marker</li>
+    <li><kbd>Z</kbd>/<kbd>X</kbd> zoom out / in</li>
+  </ul>
+  <p>על צורת הגל: הקשה = מעבר למיקום, גרירה = גלילה, צביטה = זום, גרירת ידית A/B = הזזת נקודת הלופ.</p>
+  <p>ברשימת הסימניות: הקשה על השם = מעבר, A/B = קביעת נקודת לופ, ✎ = שינוי שם.</p>
+  <form method="dialog"><button class="bigbtn">סגור</button></form>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
