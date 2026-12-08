@@ -92,3 +92,18 @@ dialog::backdrop{background:#0009}
 .keys{padding-left:18px}kbd{background:#0b0f14;border:1px solid #344;border-radius:4px;padding:0 5px;font-size:.85em}
 .dragover{outline:3px dashed var(--acc);outline-offset:-8px}
 @media (min-width:700px){#wave{height:220px}}
+
+.fxbar{display:flex;flex-direction:column;gap:6px;margin:8px 0 2px;padding:8px 10px;border-radius:12px;background:#3a2a10;border:1px solid #b07a1e}
+.fxbar.bypassed{background:#16263a;border-color:#3d6d9e}
+.fxinfo{width:100%;display:flex;align-items:center;gap:8px;background:transparent;border:0;color:#ffd28a;font-weight:700;text-align:start;min-height:40px;padding:0 4px}
+.fxbar.bypassed .fxinfo{color:#a9d4f5}
+.fxdot{width:12px;height:12px;border-radius:50%;background:#ffb74d;flex:none;box-shadow:0 0 0 3px rgba(255,183,77,.25)}
+.fxbar.bypassed .fxdot{background:#4fc3f7;box-shadow:0 0 0 3px rgba(79,195,247,.25)}
+.fxbtns{display:flex;gap:8px}
+.fxbtn{min-height:42px;flex:1;justify-content:center;white-space:nowrap}
+.updatebar[hidden],.fxbar[hidden]{display:none!important}
+#fxBypass[aria-pressed=true]{background:#4fc3f7;color:#012;border-color:#4fc3f7;font-weight:700}
+#fxReset{background:#ffb74d;color:#210;border-color:#ffb74d;font-weight:700}
+.fxwarn{color:#ff8a80}
+.updatebar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + env(safe-area-inset-bottom,0px));z-index:60;display:flex;align-items:center;gap:10px;background:#1b5e20;color:#fff;padding:8px 12px;border-radius:12px;box-shadow:0 4px 16px #0008}
+.updatebar .chip{background:#fff;color:#1b5e20;font-weight:700}

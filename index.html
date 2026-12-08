@@ -55,6 +55,13 @@
         </span>
       </div>
     </div>
+    <div id="fxBar" class="fxbar" hidden role="status">
+      <button id="fxInfo" class="fxinfo" title="פתח אקולייזר ומסננים"><span class="fxdot"></span><span id="fxText"></span></button>
+      <div class="fxbtns">
+        <button id="fxBypass" class="chip fxbtn" aria-pressed="false">השווה למקור</button>
+        <button id="fxReset" class="chip fxbtn">אפס מסננים</button>
+      </div>
+    </div>
 
     <details class="panel" open id="loopPanel">
       <summary>🔁 לופ A-B</summary>
@@ -227,6 +234,7 @@
 </main>
 
 <div id="toast" class="toast" hidden></div>
+<div id="updateBar" class="updatebar" hidden><span>גרסה חדשה זמינה</span><button id="updateBtn" class="chip">רענן</button></div>
 <dialog id="helpDlg">
   <h3>עזרה וקיצורי מקלדת</h3>
   <ul class="keys" dir="ltr">

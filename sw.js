@@ -1,5 +1,5 @@
 // Service worker: offline app shell + Web Share Target receiver.
-const VERSION = 'tp-v2';
+const VERSION = 'tp-v3';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'db.js', 'youtube.js', 'engine-worklet.js', 'vendor/soundtouch.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/maskable-512.png'];
 

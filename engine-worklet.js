@@ -42,11 +42,17 @@ class TranscribeEngine extends AudioWorkletProcessor {
         break;
       case 'play': this.playing = true; if (this.pos >= this.len) { this.pos = 0; this.resetCounters(); } break;
       case 'pause': this.playing = false; this.report(true); break;
-      case 'params': this.setParams(m.speed, m.pitch); break;
+      case 'params': {
+        const sp = Number.isFinite(m.speed) ? Math.max(0.1, Math.min(4, m.speed)) : 1;
+        const pi = Number.isFinite(m.pitch) ? Math.max(0.25, Math.min(4, m.pitch)) : 1;
+        this.setParams(sp, pi); break;
+      }
       case 'loop': {
         Object.assign(this.loop, m.loop);
         const lp = this.loop;
-        lp.a = Math.round(lp.a * sampleRate); lp.b = Math.round(lp.b * sampleRate);
+        lp.a = Number.isFinite(lp.a) ? Math.max(0, Math.round(lp.a * sampleRate)) : 0;
+        lp.b = Number.isFinite(lp.b) ? Math.max(0, Math.round(lp.b * sampleRate)) : 0;
+        if (!Number.isFinite(lp.gap) || lp.gap < 0) lp.gap = 0;
         if (m.resetCount) this.loops = 0;
         // The read head runs ahead of what is audible (stretch latency). If B was just set/moved
         // behind the read head while the audible position is still inside the loop, wrap now.
@@ -152,8 +158,10 @@ class TranscribeEngine extends AudioWorkletProcessor {
       this.C += n * this.speed;
     }
     const m = this.ch;
+    let bad = 0;
     for (let j = 0; j < n; j++) {
-      const l = s[2 * j], r = s[2 * j + 1];
+      let l = s[2 * j], r = s[2 * j + 1];
+      if (!Number.isFinite(l)) { l = 0; bad++; } if (!Number.isFinite(r)) { r = 0; bad++; }
       if (m === 'stereo') { oL[j] = l; oR[j] = r; }
       else if (m === 'mono') { const v = 0.5 * (l + r); oL[j] = v; oR[j] = v; }
       else if (m === 'left') { oL[j] = l; oR[j] = l; }
@@ -161,6 +169,7 @@ class TranscribeEngine extends AudioWorkletProcessor {
       else if (m === 'karaoke') { const v = l - r; oL[j] = v; oR[j] = v; }
       else if (m === 'side') { const v = 0.5 * (l - r); oL[j] = v; oR[j] = -v; }
     }
+    if (bad) { this.st.clear(); this.port.postMessage({ type: 'nan', count: bad }); }
     if (++this.blk % 4 === 0) this.report(false);
     if (this.endIn >= 0 && this.C >= this.endIn) {
       this.playing = false; this.pos = this.len; this.resetCounters();
@@ -170,3 +179,20 @@ class TranscribeEngine extends AudioWorkletProcessor {
   }
 }
 registerProcessor('transcribe-engine', TranscribeEngine);
+
+// Pass-through NaN guard placed after the filters/EQ/limiter: a poisoned (NaN) biquad state
+// would otherwise silence everything downstream. Reports NaN counts to the main thread.
+class NanGuard extends AudioWorkletProcessor {
+  constructor() { super(); this.bad = 0; this.blocks = 0; }
+  process(inputs, outputs) {
+    const inp = inputs[0], out = outputs[0];
+    for (let c = 0; c < out.length; c++) {
+      const o = out[c]; const i = inp[Math.min(c, inp.length - 1)];
+      if (!i) { o.fill(0); continue; }
+      for (let k = 0; k < o.length; k++) { const v = i[k]; if (Number.isFinite(v)) o[k] = v; else { o[k] = 0; this.bad++; } }
+    }
+    if (++this.blocks % 32 === 0 && this.bad) { this.port.postMessage({ type: 'nan', count: this.bad }); this.bad = 0; }
+    return true;
+  }
+}
+registerProcessor('nan-guard', NanGuard);

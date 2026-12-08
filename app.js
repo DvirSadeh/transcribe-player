@@ -31,6 +31,21 @@ const fmtHz = (f) => (f >= 1000 ? (f / 1000).toFixed(f >= 10000 ? 1 : 2) + ' kHz
 const prefs = Object.assign({ jump: 5, follow: true, keepalive: /Android|iPhone|iPad/i.test(navigator.userAgent) }, JSON.parse(localStorage.getItem('tp-prefs') || '{}'));
 const savePrefs = () => localStorage.setItem('tp-prefs', JSON.stringify(prefs));
 
+const num = (v, d, lo, hi) => (typeof v === 'number' && isFinite(v) ? clamp(v, lo, hi) : d);
+function sanitizeSettings(s) {
+  const d = defaults();
+  s.speed = num(s.speed, 1, 0.25, 2); s.semi = Math.round(num(s.semi, 0, -12, 12)); s.cents = Math.round(num(s.cents, 0, -100, 100));
+  s.vol = num(s.vol, 1, 0, 4); s.gap = num(s.gap, 0, 0, 10);
+  for (const k of ['hp', 'lp', 'focus']) { s[k] = Object.assign({}, d[k], s[k] || {}); s[k].on = !!s[k].on; s[k].f = num(s[k].f, d[k].f, 20, 20000); }
+  s.focus.q = num(s.focus.q, 2, 0.3, 12);
+  s.eq = Array.isArray(s.eq) && s.eq.length === 5 ? s.eq.map((g) => num(g, 0, -12, 12)) : [0, 0, 0, 0, 0];
+  if (!['stereo', 'mono', 'left', 'right', 'karaoke'].includes(s.ch)) s.ch = 'stereo';
+  s.a = num(s.a, 0, 0, 1e7); s.b = num(s.b, 0, 0, 1e7); s.pos = num(s.pos, 0, 0, 1e7);
+  s.ladder = Object.assign({}, d.ladder, s.ladder || {});
+  if (!Array.isArray(s.markers)) s.markers = [];
+  return s;
+}
+
 // ---------------- per-file state ----------------
 const EQ_BANDS = [{ f: 80, type: 'lowshelf', label: '80' }, { f: 250, type: 'peaking', label: '250' }, { f: 1000, type: 'peaking', label: '1k' }, { f: 3000, type: 'peaking', label: '3k' }, { f: 8000, type: 'highshelf', label: '8k' }];
 const defaults = () => ({
@@ -47,6 +62,16 @@ let peaks = null; // [{bs, min, max}]
 let ctx = null, node = null, N = {}, keepEl = null;
 let last = { t: 0, ctxTime: 0, playing: false, speed: 1, gap: false };
 let playing = false, seekHold = null;
+let fxBypass = false;          // session-only "compare with original" (not saved)
+let nanCount = 0;
+let chanInfo = { stereo: true, identical: false, leftSilent: false, rightSilent: false };
+const audioLog = [];
+function logAudio(ev) { audioLog.push({ t: new Date().toISOString(), ev, ctx: ctx ? ctx.state : null, playing }); if (audioLog.length > 60) audioLog.shift(); }
+async function resumeCtx(why) {
+  if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+  try { await ctx.resume(); logAudio('resume-ok:' + why); } catch (e) { logAudio('resume-fail:' + why + ':' + (e && e.name)); }
+  updateFxBar();
+}
 
 async function ensureCtx() {
   if (ctx) return;
@@ -62,19 +87,26 @@ async function ensureCtx() {
   N.vol = ctx.createGain();
   N.limiter = ctx.createDynamicsCompressor();
   N.limiter.threshold.value = -2; N.limiter.knee.value = 0; N.limiter.ratio.value = 20; N.limiter.attack.value = 0.002; N.limiter.release.value = 0.15;
+  // NaN guard (AudioWorklet) after the filters/EQ/limiter
+  N.guard = new AudioWorkletNode(ctx, 'nan-guard', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+  N.guard.port.onmessage = (e) => { if (e.data && e.data.type === 'nan') { nanCount += e.data.count; logAudio('nan-guard:' + e.data.count); } };
   N.analyser = ctx.createAnalyser(); N.analyser.fftSize = 16384; N.analyser.smoothingTimeConstant = 0.5;
   N.analyser.connect(ctx.destination);
+  ctx.onstatechange = () => { logAudio('ctx:' + ctx.state); if (playing && ctx.state !== 'running' && ctx.state !== 'closed') resumeCtx('statechange'); updateFxBar(); };
   connectChain();
 }
 function connectChain() {
   if (!ctx) return;
-  const all = [node, N.hp, N.lp, N.focus, N.focusGain, ...N.eq, N.vol, N.limiter];
+  const all = [node, N.hp, N.lp, N.focus, N.focusGain, ...N.eq, N.vol, N.limiter, N.guard];
   all.forEach((n) => { try { n.disconnect(); } catch (e) {} });
   const chain = [node];
-  if (S.hp.on) chain.push(N.hp);
-  if (S.lp.on) chain.push(N.lp);
-  if (S.focus.on) chain.push(N.focus, N.focusGain);
-  chain.push(...N.eq, N.vol, N.limiter, N.analyser);
+  if (!fxBypass) {
+    if (S.hp.on) chain.push(N.hp);
+    if (S.lp.on) chain.push(N.lp);
+    if (S.focus.on) chain.push(N.focus, N.focusGain);
+  }
+  if (!fxBypass) chain.push(...N.eq);
+  chain.push(N.vol, N.limiter, N.guard, N.analyser);
   for (let i = 0; i < chain.length - 1; i++) chain[i].connect(chain[i + 1]);
   window.__tp && (window.__tp.chain = chain.map((n) => n === node ? 'engine' : (n.type || n.constructor.name)));
 }
@@ -93,7 +125,7 @@ const pitchFactor = () => Math.pow(2, (S.semi * 100 + S.cents) / 1200);
 function sendParams() { node && node.port.postMessage({ type: 'params', speed: S.speed, pitch: pitchFactor() }); }
 function sendLoop(resetCount) { node && node.port.postMessage({ type: 'loop', loop: { on: S.loopOn && loopValid(), a: S.a, b: S.b, gap: S.gap, clicks: S.clicks }, resetCount }); }
 function sendLadder() { node && node.port.postMessage({ type: 'ladder', ladder: S.ladder }); }
-function sendCh() { node && node.port.postMessage({ type: 'ch', mode: S.ch }); }
+function sendCh() { node && node.port.postMessage({ type: 'ch', mode: fxBypass ? 'stereo' : S.ch }); }
 const loopValid = () => S.b > S.a + 0.005;
 
 function onEngine(m) {
@@ -103,6 +135,8 @@ function onEngine(m) {
     const el = $('loopCount'); el.hidden = false; el.textContent = '×' + m.count;
   } else if (m.type === 'speed') {
     S.speed = m.speed; updateSpeedUI(); saveSoon();
+  } else if (m.type === 'nan') {
+    nanCount += m.count; logAudio('engine-nan:' + m.count);
   } else if (m.type === 'ended') {
     setPlaying(false);
   }
@@ -138,7 +172,7 @@ function keepAlive(on) {
 
 async function play() {
   if (!duration) return;
-  await ensureCtx(); await ctx.resume();
+  await ensureCtx(); await resumeCtx('play');
   if (S.loopOn && loopValid()) { const p = getPos(); if (p < S.a || p >= S.b) seek(S.a); }
   node.port.postMessage({ type: 'play' });
   last = { ...last, ctxTime: ctx.currentTime, playing: true };
@@ -179,12 +213,13 @@ async function loadFile(file) {
     sr = buf.sampleRate; duration = buf.duration; stereo = buf.numberOfChannels > 1;
     const L = new Float32Array(buf.getChannelData(0));
     const R = stereo ? new Float32Array(buf.getChannelData(1)) : null;
+    chanInfo = analyzeChannels(L, R);
     peaks = buildPeaks(L, R);
     node.port.postMessage({ type: 'load', L, R }, R ? [L.buffer, R.buffer] : [L.buffer]);
     fileName = file.name || 'audio'; fileKey = fileName + '|' + (file.size || ab.byteLength);
     const saved = await dbGet('settings', fileKey).catch(() => null);
-    S = Object.assign(defaults(), saved || {});
-    S.markers = S.markers || [];
+    S = sanitizeSettings(Object.assign(defaults(), saved || {}));
+    S.markers = S.markers || []; fxBypass = false;
     showPlayer();
     applyAll();
     seek(clamp(S.pos || 0, 0, duration));
@@ -257,7 +292,13 @@ function saveSoon() {
   saveT = setTimeout(() => { S.view = view; dbPut('settings', fileKey, JSON.parse(JSON.stringify(S))).catch(() => {}); }, 300);
 }
 window.addEventListener('pagehide', () => { if (fileKey) { S.pos = getPos(); S.view = view; dbPut('settings', fileKey, JSON.parse(JSON.stringify(S))); } });
-document.addEventListener('visibilitychange', () => { if (document.hidden && fileKey) { S.pos = getPos(); saveSoon(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (fileKey) { S.pos = getPos(); saveSoon(); } logAudio('hidden'); }
+  else { logAudio('visible'); if (playing) resumeCtx('visible'); updateFxBar(); }
+});
+// any user gesture is a chance to resume a suspended/interrupted context
+for (const ev of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(ev, () => { if (ctx && ctx.state !== 'running') resumeCtx(ev); }, { passive: true, capture: true });
+window.addEventListener('focus', () => { if (playing) resumeCtx('focus'); });
 
 // ---------------- apply state to UI + engine ----------------
 function applyAll() {
@@ -318,8 +359,67 @@ function updateFilterUI() {
   EQ_BANDS.forEach((b, i) => { $('eq' + i).value = S.eq[i]; $('eqv' + i).textContent = (S.eq[i] > 0 ? '+' : '') + S.eq[i]; });
   document.querySelectorAll('#chSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.ch));
   $('vol').value = Math.round(S.vol * 100); $('volVal').textContent = Math.round(S.vol * 100) + '%';
-  const act = [S.hp.on && 'HP', S.lp.on && 'LP', S.focus.on && 'פוקוס', S.eq.some((g) => g) && 'EQ', S.ch !== 'stereo' && 'ערוצים', S.vol !== 1 && 'עוצמה'].filter(Boolean);
-  $('eqSum').textContent = act.join(' · ');
+  const act = activeFx();
+  $('eqSum').textContent = act.map((a) => a.label).join(' · ');
+  updateFxBar();
+}
+// ---- "filters active" badge -------------------------------------------------
+const CH_NAMES = { mono: 'מונו', left: 'ערוץ שמאל בלבד', right: 'ערוץ ימין בלבד', karaoke: 'ביטול מרכז' };
+function analyzeChannels(L, R) {
+  const info = { stereo: !!R, identical: false, leftSilent: false, rightSilent: false };
+  if (!R) { info.identical = true; return info; }
+  const n = L.length, step = Math.max(1, Math.floor(n / 200000));
+  let el = 0, er = 0, ed = 0;
+  for (let i = 0; i < n; i += step) { el += L[i] * L[i]; er += R[i] * R[i]; const d = L[i] - R[i]; ed += d * d; }
+  info.identical = ed < 1e-6 * Math.max(el, er, 1e-12);
+  info.leftSilent = el < 1e-6 * er; info.rightSilent = er < 1e-6 * el;
+  return info;
+}
+function activeFx() {
+  const a = [];
+  if (S.hp.on) a.push({ k: 'hp', label: 'High-pass ' + fmtHz(S.hp.f) });
+  if (S.lp.on) a.push({ k: 'lp', label: 'Low-pass ' + fmtHz(S.lp.f) });
+  if (S.focus.on) a.push({ k: 'focus', label: 'פוקוס ' + fmtHz(S.focus.f) });
+  const eqOn = S.eq.map((g, i) => g ? `${EQ_BANDS[i].label}Hz ${g > 0 ? '+' : ''}${g}dB` : null).filter(Boolean);
+  if (eqOn.length) a.push({ k: 'eq', label: 'EQ ' + eqOn.join(', ') });
+  if (S.ch !== 'stereo') a.push({ k: 'ch', label: CH_NAMES[S.ch] || S.ch });
+  if (Math.abs(S.vol - 1) > 1e-3) a.push({ k: 'vol', label: 'עוצמה ' + Math.round(S.vol * 100) + '%' });
+  return a;
+}
+function silenceWarnings() {
+  const w = [];
+  if (!fxBypass) {
+    if (S.hp.on && S.lp.on && S.hp.f >= S.lp.f * 0.9) w.push('High-pass ו-Low-pass חופפים – כמעט לא עובר צליל');
+    if (S.vol === 0) w.push('העוצמה על 0%');
+    if (chanInfo.identical && S.ch === 'karaoke') w.push('ביטול מרכז על הקלטה שהערוצים בה זהים = שקט');
+    if (chanInfo.rightSilent && S.ch === 'right') w.push('ערוץ ימין ריק בקובץ הזה');
+    if (chanInfo.leftSilent && S.ch === 'left') w.push('ערוץ שמאל ריק בקובץ הזה');
+  }
+  if (ctx && ctx.state !== 'running' && playing) w.push(ctx.state === 'interrupted' ? 'השמע הופסק ע"י המערכת – גע במסך' : 'מנוע השמע מושהה – גע במסך');
+  return w;
+}
+function updateFxBar() {
+  const bar = $('fxBar'); if (!bar) return;
+  const act = activeFx();
+  const warn = silenceWarnings();
+  bar.hidden = !act.length && !warn.length;
+  bar.classList.toggle('bypassed', fxBypass && act.length > 0);
+  let txt = '';
+  if (act.length) txt = (fxBypass ? 'מסננים בעקיפה (שומע מקור): ' : 'מסננים פעילים: ') + act.map((a) => a.label).join(' · ');
+  if (warn.length) txt += (txt ? ' — ' : '') + '⚠️ ' + warn.join(' · ');
+  $('fxText').textContent = txt;
+  $('fxBypass').hidden = !act.length; $('fxReset').hidden = !act.length;
+  $('fxBypass').setAttribute('aria-pressed', fxBypass);
+  $('fxBypass').textContent = fxBypass ? 'חזור למסננים' : 'השווה למקור';
+}
+function setFxBypass(on) {
+  fxBypass = !!on; connectChain(); sendCh(); updateFxBar();
+  toast(fxBypass ? 'שומע את המקור (המסננים נשמרו)' : 'המסננים פעילים שוב', 1500);
+}
+function resetFilters() {
+  S.eq = [0, 0, 0, 0, 0]; S.hp.on = S.lp.on = S.focus.on = false; S.vol = 1; S.ch = 'stereo'; fxBypass = false;
+  sendCh(); connectChain(); applyFilters(); updateFilterUI(); saveSoon();
+  toast('המסננים והאקולייזר אופסו', 1500);
 }
 function updateJumpUI() {
   const j = prefs.jump;
@@ -685,7 +785,10 @@ EQ_BANDS.forEach((b, i) => {
   eqWrap.append(d);
 });
 EQ_BANDS.forEach((b, i) => ($('eq' + i).oninput = filt((e) => { S.eq[i] = +e.target.value; })));
-$('eqReset').onclick = filt(() => { S.eq = [0, 0, 0, 0, 0]; S.hp.on = S.lp.on = S.focus.on = false; S.vol = 1; S.ch = 'stereo'; sendCh(); connectChain(); });
+$('eqReset').onclick = () => resetFilters();
+$('fxReset').onclick = () => resetFilters();
+$('fxBypass').onclick = () => setFxBypass(!fxBypass);
+$('fxInfo').onclick = () => { const e = $('eqPanel'); e.open = true; e.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 document.querySelectorAll('#chSeg button').forEach((b) => (b.onclick = filt(() => { S.ch = b.dataset.v; sendCh(); })));
 $('vol').oninput = filt((e) => { S.vol = +e.target.value / 100; });
 // settings
@@ -754,12 +857,25 @@ async function checkLaunch() {
   showRecent();
 }
 checkLaunch();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+    setInterval(check, 30 * 60 * 1000);
+  }).catch((e) => console.warn('SW', e));
+  let refreshing = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || refreshing) return; // first install: nothing to refresh
+    $('updateBar').hidden = false;
+  });
+  $('updateBtn').onclick = () => { refreshing = true; if (fileKey) { S.pos = getPos(); dbPut('settings', fileKey, JSON.parse(JSON.stringify(S))); } location.reload(); };
+}
 updateJumpUI();
 
 // test / debug hook
 window.__tp = {
   get S() { return S; }, get duration() { return duration; }, get playing() { return playing; }, get view() { return view; },
   getPos, seek, play, pause, setSpeed, setPitch, setPoint, setLoopOn, loadFile, fitView, zoomAt, xAtTime, timeAtX,
-  get ctx() { return ctx; }, get yt() { return yt_; }, get N() { return N; }, get peaks() { return peaks; }, loaded: false,
+  get ctx() { return ctx; }, get fxBypass() { return fxBypass; }, get nanCount() { return nanCount; }, get audioLog() { return audioLog; }, get chanInfo() { return chanInfo; }, resetFilters, setFxBypass, get yt() { return yt_; }, get N() { return N; }, get peaks() { return peaks; }, loaded: false,
 };
